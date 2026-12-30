@@ -16,7 +16,7 @@ jobs:
           unzip -q -o qwen-android-agent.zip
           cp -a qwen-android-agent/. .
 
-      - name: Fix Python settings
+      - name: Fix project for Android
         run: |
           python3 - <<'EOF'
           import re
@@ -25,6 +25,36 @@ jobs:
           m = re.search(r'\n        python \{\n(.*?)\n        \}\n', s, re.S)
           s = s.replace(m.group(0), '\n')
           s += '\nchaquopy {\n    defaultConfig {\n' + m.group(1) + '\n    }\n}\n'
+          for old, new in [('"jsonschema"', '"jsonschema<4.18"'),
+                           ('"pydantic>=2.3.0,<2.10.0"', '"pydantic<2"'),
+                           ('"openai>=1.0.0"', '"openai==1.39.0"'),
+                           ('install("pillow")', 'install("pillow")\n                install("httpx<0.28")')]:
+              s = s.replace(old, new)
+          open(p, 'w').write(s)
+
+          p = 'app/src/main/python/qwen_agent/llm/schema.py'
+          s = open(p).read()
+          shim = '''from types import SimpleNamespace
+
+          from pydantic import BaseModel, root_validator, validator
+
+          BaseModel.model_dump = lambda self, **kw: self.dict(**kw)
+          BaseModel.model_dump_json = lambda self, **kw: self.json(**kw)
+
+
+          def field_validator(name):
+              return validator(name, allow_reuse=True)
+
+
+          def model_validator(mode):
+              def wrap(fn):
+                  def check(cls, values):
+                      fn(SimpleNamespace(**values))
+                      return values
+                  return root_validator(skip_on_failure=True, allow_reuse=True)(check)
+              return wrap
+          '''
+          s = s.replace('from pydantic import BaseModel, field_validator, model_validator\n', shim)
           open(p, 'w').write(s)
           EOF
 
